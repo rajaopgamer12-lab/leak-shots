@@ -1,1 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Store Admin</title>
+<style>
+:root{--bg:#0a0a0a;--card:#141414;--line:#2a2a2a;--txt:#f2f2f2;--mut:#8a8a8a;--blue:#2481cc;--green:#2e9b3f;--red:#c0392b;--orange:#f59e0b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:15px}
+header{position:sticky;top:0;z-index:5;background:#0d0d0d;border-bottom:1px solid var(--line);padding:12px 14px;display:flex;align-items:center;justify-content:space-between}
+header h1{font-size:18px;margin:0}
+nav{display:flex;gap:8px;overflow-x:auto;padding:10px 14px;border-bottom:1px solid var(--line);background:#0d0d0d}
+nav button{flex:none;background:var(--card);border:1px solid var(--line);color:var(--txt);padding:8px 14px;border-radius:20px;font-size:14px}
+nav button.on{background:var(--blue);border-color:var(--blue)}
+main{padding:14px;max-width:900px;margin:auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.stat b{display:block;font-size:28px}.stat span{color:var(--mut);font-size:12px;letter-spacing:1px;text-transform:uppercase}
+input,select,textarea{width:100%;background:#0b0b0b;border:1px solid var(--line);color:var(--txt);border-radius:10px;padding:10px;font-size:15px;margin:4px 0 10px;font-family:inherit}
+textarea{min-height:90px}
+label{font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.5px}
+.btn{border:0;border-radius:10px;padding:10px 14px;color:#fff;font-size:14px;cursor:pointer;background:#333}
+.b-blue{background:var(--blue)}.b-green{background:var(--green)}.b-red{background:var(--red)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.tag{font-size:11px;padding:3px 8px;border-radius:10px;background:#222;color:#ccc}
+.t-review{background:#4a3500;color:var(--orange)}.t-approved{background:#0f3a17;color:#5fd16f}.t-rejected,.t-cancelled{background:#3a1410;color:#ff7b6b}
+.mut{color:var(--mut);font-size:13px}
+img.shot{width:90px;height:90px;object-fit:cover;border-radius:10px;border:1px solid var(--line);cursor:pointer}
+.chip{display:inline-block;padding:10px 16px;border-radius:10px;color:#fff;font-size:14px;margin:2px 0 8px}
+.c-{background:#3b4452}.c-primary{background:var(--blue)}.c-success{background:var(--green)}.c-danger{background:var(--red)}
+#login{max-width:340px;margin:18vh auto;padding:0 16px}
+.hide{display:none}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#222;border:1px solid var(--line);padding:10px 16px;border-radius:12px;opacity:0;transition:.25s;pointer-events:none}
+#toast.show{opacity:1}
+</style>
+</head>
+<body>
+<div id="login">
+  <div class="card">
+    <h2 style="margin-top:0">🛠 Admin Login</h2>
+    <label>Password</label>
+    <input id="pw" type="password" placeholder="Admin password" onkeydown="if(event.key==='Enter')login()">
+    <button class="btn b-blue" style="width:100%" onclick="login()">Login</button>
+  </div>
+</div>
 
+<div id="app" class="hide">
+  <header><h1>🛠 Store Admin</h1><button class="btn" onclick="logout()">Logout</button></header>
+  <nav id="tabs"></nav>
+  <main id="main"></main>
+</div>
+<div id="toast"></div>
+
+<script>
+let TOKEN = localStorage.getItem('tok') || '';
+let ST = null, TAB = 'dash', OFILTER = 'review', EDIT = null;
+const TABS = [['dash','📊 Dashboard'],['orders','🧾 Orders'],['products','📦 Products'],['users','👥 Users'],['buttons','🎨 Buttons & Text'],['bc','📣 Broadcast']];
+const $ = (id) => document.getElementById(id);
+const esc = (s='') => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const toast = (m) => { const t=$('toast'); t.textContent=m; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'),2200); };
+
+async function api(method, url, body, raw) {
+  const opt = { method, headers: { 'x-token': TOKEN } };
+  if (raw) { opt.body = raw; opt.headers['Content-Type'] = 'application/octet-stream'; }
+  else if (body) { opt.body = JSON.stringify(body); opt.headers['Content-Type'] = 'application/json'; }
+  const r = await fetch(url, opt);
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && url !== '/api/login') { logout(); throw new Error('Login again'); }
+  if (!r.ok) throw new Error(j.error || 'Error');
+  return j;
+}
+async function login() {
+  try {
+    const j = await api('POST', '/api/login', { password: $('pw').value });
+    TOKEN = j.token; localStorage.setItem('tok', TOKEN); start();
+  } catch (e) { toast(e.message); }
+}
+function logout() { localStorage.removeItem('tok'); TOKEN=''; $('app').classList.add('hide'); $('login').classList.remove('hide'); }
+async function start() {
+  try { ST = await api('GET', '/api/state'); } catch (e) { return; }
+  $('login').classList.add('hide'); $('app').classList.remove('hide');
+  render();
+}
+async function reload() { ST = await api('GET', '/api/state'); render(); }
+function setTab(t) { TAB = t; EDIT = null; render(); }
+
+function render() {
+  $('tabs').innerHTML = TABS.map(([k, n]) => `<button class="${TAB===k?'on':''}" onclick="setTab('${k}')">${n}</button>`).join('');
+  const m = $('main');
+  ({ dash: vDash, orders: vOrders, products: vProducts, users: vUsers, buttons: vButtons, bc: vBc })[TAB](m);
+}
+const cur = () => ST.currency;
+const pname = (id) => (ST.products.find(p => p.id === id) || {}).name || '—';
+
+/* ---------- Dashboard ---------- */
+function vDash(m) {
+  const s = ST.stats;
+  const c = (n, l) => `<div class="card stat"><b>${n}</b><span>${l}</span></div>`;
+  m.innerHTML = `<div class="grid">${c(s.users,'Total users')}${c(s.approved,'Approved orders')}${c(s.review,'Pending payments')}${c(cur()+s.revenue,'Total revenue')}${c(s.products,'Products')}</div>
+  <div class="card mut">Tip: Pending payments Orders tab me approve/reject karo. Approve hote hi buyer ko file ya link mil jaata hai.</div>`;
+}
+
+/* ---------- Orders ---------- */
+function vOrders(m) {
+  const fs = ['review','approved','rejected','all'];
+  let list = ST.orders.filter(o => OFILTER === 'all' ? true : o.status === OFILTER);
+  m.innerHTML = `<div class="row" style="margin-bottom:12px">${fs.map(f=>`<button class="btn ${OFILTER===f?'b-blue':''}" onclick="OFILTER='${f}';render()">${f}</button>`).join('')}<button class="btn" onclick="reload()">↻ Refresh</button></div>` +
+  (list.map(o => `<div class="card">
+    <div class="row" style="justify-content:space-between"><b>${esc(o.id)}</b><span class="tag t-${o.status}">${o.status}</span></div>
+    <div class="mut">${esc(pname(o.productId))} · ${cur()}${o.amount} · user ${o.userId}<br>${new Date(o.created).toLocaleString()}</div>
+    ${o.shot ? `<p><img class="shot" src="/api/shot/${o.id}?t=${TOKEN}" onclick="window.open(this.src)"></p>` : ''}
+    ${o.status==='review' ? `<div class="row"><button class="btn b-green" onclick="orderAct('${o.id}','approve')">✅ Approve</button><button class="btn b-red" onclick="orderAct('${o.id}','reject')">❌ Reject</button></div>` : ''}
+  </div>`).join('') || '<div class="card mut">Kuch nahi mila.</div>');
+}
+async function orderAct(id, act) {
+  try { await api('POST', `/api/order/${id}/${act}`); toast(act === 'approve' ? 'Approved ✅' : 'Rejected'); reload(); } catch (e) { toast(e.message); }
+}
+
+/* ---------- Products ---------- */
+function vProducts(m) {
+  const e = EDIT || { id: '', name: '', price: '', desc: '', type: 'link', url: '', active: true };
+  m.innerHTML = `<div class="card"><h3 style="margin-top:0">${e.id ? 'Edit #'+e.id : 'Add product'}</h3>
+    <label>Name</label><input id="pn" value="${esc(e.name)}">
+    <label>Price (${cur()})</label><input id="pp" type="number" value="${esc(e.price)}">
+    <label>Description</label><textarea id="pd">${esc(e.desc)}</textarea>
+    <label>Delivery type</label>
+    <select id="pt" onchange="togType()"><option value="link" ${e.type==='link'?'selected':''}>Link (URL)</option><option value="file" ${e.type==='file'?'selected':''}>File (upload)</option></select>
+    <div id="boxLink"><label>Download URL</label><input id="pu" value="${esc(e.url)}" placeholder="https://..."></div>
+    <div id="boxFile"><label>Upload file (max 50MB) ${e.fileId ? '— ✅ file already saved' : ''}</label><input id="pf" type="file"></div>
+    <label><input id="pa" type="checkbox" style="width:auto" ${e.active?'checked':''}> Visible in store</label>
+    <div class="row" style="margin-top:10px"><button class="btn b-green" onclick="saveProduct()">💾 Save</button>${e.id ? '<button class="btn" onclick="EDIT=null;render()">Cancel</button>' : ''}</div>
+  </div>` + ST.products.map(p => `<div class="card"><div class="row" style="justify-content:space-between"><b>#${p.id} ${esc(p.name)}</b><span class="tag">${p.active?'🟢 live':'🔴 hidden'}</span></div>
+    <div class="mut">${cur()}${p.price} · ${p.type}</div>
+    <div class="row" style="margin-top:8px"><button class="btn b-blue" onclick="editP(${p.id})">Edit</button><button class="btn b-red" onclick="delP(${p.id})">Delete</button></div></div>`).join('');
+  togType();
+}
+function togType() { const t = $('pt').value; $('boxLink').classList.toggle('hide', t !== 'link'); $('boxFile').classList.toggle('hide', t !== 'file'); }
+function editP(id) { EDIT = ST.products.find(p => p.id === id); render(); scrollTo(0, 0); }
+async function delP(id) { if (!confirm('Delete product?')) return; await api('DELETE', '/api/product/' + id); toast('Deleted'); reload(); }
+async function saveProduct() {
+  try {
+    const body = { id: EDIT?.id, name: $('pn').value, price: $('pp').value, desc: $('pd').value, type: $('pt').value, url: $('pu').value, active: $('pa').checked, fileId: EDIT?.fileId };
+    if (body.type === 'file' && $('pf').files[0]) {
+      const f = $('pf').files[0];
+      toast('Uploading…');
+      const up = await api('POST', '/api/upload?name=' + encodeURIComponent(f.name), null, f);
+      body.fileId = up.fileId;
+    }
+    await api('POST', '/api/product', body);
+    EDIT = null; toast('Saved ✅'); reload();
+  } catch (e) { toast(e.message); }
+}
+
+/* ---------- Users ---------- */
+function vUsers(m) {
+  m.innerHTML = `<div class="card"><h3 style="margin-top:0">🎁 Give product free</h3>
+    <label>User ID</label><input id="gu" type="number">
+    <label>Product</label><select id="gp">${ST.products.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>
+    <button class="btn b-green" onclick="give()">Send</button></div>` +
+  ST.users.map(u => `<div class="card"><div class="row" style="justify-content:space-between"><b>${esc(u.name)} ${u.username?'@'+esc(u.username):''}</b><span class="tag">${u.banned?'🚫 banned':'ok'}</span></div>
+    <div class="mut">ID ${u.id}</div>
+    <button class="btn ${u.banned?'b-green':'b-red'}" style="margin-top:8px" onclick="ban(${u.id},${!u.banned})">${u.banned?'Unban':'Ban'}</button></div>`).join('');
+}
+async function ban(id, b) { await api('POST', `/api/user/${id}/ban`, { banned: b }); reload(); }
+async function give() { try { await api('POST', '/api/give', { userId: $('gu').value, productId: $('gp').value }); toast('Sent ✅'); } catch (e) { toast(e.message); } }
+
+/* ---------- Buttons & Text ---------- */
+const BTN_LABELS = { product:'Product button (home list) — {name} {price}', buy:'Buy Now — {price}', paid:'I have paid', cancel:'Cancel', back:'Back', myorders:'My Orders', support:'Support' };
+const STYLES = [['','Default (grey)'],['primary','Blue'],['success','Green'],['danger','Red']];
+function vButtons(m) {
+  const s = ST.settings;
+  m.innerHTML = `<div class="card"><h3 style="margin-top:0">🏪 Store info</h3>
+    <label>Store name</label><input id="s_storeName" value="${esc(s.storeName)}">
+    <label>Support username</label><input id="s_support" value="${esc(s.support)}">
+    <label>UPI ID</label><input id="s_upiId" value="${esc(s.upiId)}">
+    <label>UPI name</label><input id="s_upiName" value="${esc(s.upiName)}">
+    <label>Welcome message (HTML ok: &lt;b&gt; &lt;i&gt;, {store})</label><textarea id="s_welcome" style="min-height:140px">${esc(s.welcome)}</textarea></div>
+  <div class="card"><h3 style="margin-top:0">🎨 Bot buttons</h3>
+    <div class="mut" style="margin-bottom:10px">Telegram sirf 3 button colors deta hai: blue, green, red (ya default grey).</div>
+    ${Object.keys(BTN_LABELS).map(k => `<div style="border-top:1px solid var(--line);padding-top:10px">
+      <label>${BTN_LABELS[k]}</label>
+      <input id="b_${k}_t" value="${esc(s.buttons[k].text)}" oninput="prev('${k}')">
+      <select id="b_${k}_s" onchange="prev('${k}')">${STYLES.map(([v,n])=>`<option value="${v}" ${s.buttons[k].style===v?'selected':''}>${n}</option>`).join('')}</select>
+      <div class="chip c-${s.buttons[k].style}" id="b_${k}_p">${esc(s.buttons[k].text)}</div></div>`).join('')}
+  </div>
+  <button class="btn b-green" style="width:100%;padding:14px" onclick="saveSettings()">💾 Save all</button>`;
+}
+function prev(k) { const p = $(`b_${k}_p`); p.textContent = $(`b_${k}_t`).value; p.className = 'chip c-' + $(`b_${k}_s`).value; }
+async function saveSettings() {
+  const body = { buttons: {} };
+  for (const k of ['storeName','support','upiId','upiName','welcome']) body[k] = $('s_' + k).value;
+  for (const k of Object.keys(BTN_LABELS)) body.buttons[k] = { text: $(`b_${k}_t`).value, style: $(`b_${k}_s`).value };
+  try { await api('POST', '/api/settings', body); toast('Saved ✅ (bot me turant apply)'); reload(); } catch (e) { toast(e.message); }
+}
+
+/* ---------- Broadcast ---------- */
+function vBc(m) {
+  m.innerHTML = `<div class="card"><h3 style="margin-top:0">📣 Broadcast</h3><label>Message to all users</label><textarea id="bt"></textarea>
+  <button class="btn b-blue" onclick="bc()">Send to ${ST.stats.users} users</button></div>`;
+}
+async function bc() {
+  if (!confirm('Send to all users?')) return;
+  try { await api('POST', '/api/broadcast', { text: $('bt').value }); toast('Sending started ✅'); $('bt').value = ''; } catch (e) { toast(e.message); }
+}
+
+if (TOKEN) start();
+</script>
+</body>
+</html>
